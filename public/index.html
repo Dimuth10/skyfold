@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Skyfold</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;font-family:-apple-system,sans-serif}
+  body{background:linear-gradient(#0d1033 0%,#38306b 45%,#c96f8e 80%,#f6b98a 100%)}
+  canvas{display:block;position:relative}
+  #sky,#sky *{position:fixed;pointer-events:none}
+  #sky{inset:0}
+  #moon{right:5%;top:17%;width:90px;height:90px;border-radius:50%;background:radial-gradient(circle at 38% 38%,#fffdf0,#f3dcae);box-shadow:0 0 60px 20px rgba(255,235,190,.35)}
+  #hills{left:0;bottom:0;width:100%;height:34%}
+  #hud{z-index:2;position:fixed;top:12px;left:0;right:0;text-align:center;color:#fff;pointer-events:none;text-shadow:0 2px 8px #0008}
+  #restart{order:1}
+  #bar{z-index:2;position:fixed;bottom:20px;left:0;right:0;display:flex;justify-content:center}
+  button{border:0;border-radius:24px;padding:12px 24px;font-size:15px;cursor:pointer;background:#ffffffe0}
+  html,body{position:fixed;inset:0;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+  #hud{top:calc(8px + env(safe-area-inset-top));padding:0 12px}
+  #hud h2{margin:6px 0}
+  #bar{bottom:calc(12px + env(safe-area-inset-bottom));gap:8px}
+  #bar button{min-width:44px;height:44px;padding:0 14px}
+  #bar button.on{background:#ffd166;font-weight:700}
+  #tip{display:none;margin-top:4px;font-size:12px;opacity:.8}
+  @media (max-width:600px){ #hud h2{font-size:18px} #msg{font-size:13px} #moon{width:48px;height:48px;top:auto;bottom:18%} }
+  @media (max-height:500px){ #hud h2{font-size:16px;margin:2px} #msg{font-size:12px} #moon{width:48px;height:48px} }
+  @media (orientation:portrait) and (max-width:600px){ #tip{display:block} }
+  #race{z-index:3;position:fixed;left:8px;bottom:calc(68px + env(safe-area-inset-bottom));background:#0d1033b0;color:#fff;border-radius:12px;padding:8px 10px;font-size:12px;min-width:130px;display:none}
+  #race button{margin-top:6px;width:100%;border-radius:8px;padding:6px;font-size:12px}
+  #race .me{color:#ffd166;font-weight:700}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+</head>
+<body>
+<div id="sky">
+  <div id="moon"></div>
+  <svg id="hills" viewBox="0 0 100 40" preserveAspectRatio="none">
+    <path d="M0 24 L14 8 L27 22 L42 4 L60 24 L74 11 L88 23 L100 14 V40 H0Z" fill="#6b4a7e" opacity=".55"/>
+    <path d="M0 32 Q18 18 36 30 T70 29 T100 26 V40 H0Z" fill="#3b2c5a" opacity=".8"/>
+  </svg>
+</div>
+<div id="hud"><h2 id="title"></h2><div id="msg">Loading 3D graphics… (needs internet)</div><div id="tip">Turn your phone sideways for a bigger view</div></div>
+<div id="race"><div id="list"></div><button id="invite">Copy invite link</button></div>
+<div id="bar"><button id="restart">Restart</button></div>
+<script type="module">
+import * as THREE from "three";
+// ---------- LEVELS (edit these to make your own) ----------
+// A tile is [x, y, z]. z is height.
+// A rotator has a pivot and two arms at right angles. turn = starting position (0-3).
+const LEVELS = [
+  { name: "1. The Fold",
+    tiles: [[0,0,0],[1,0,0],[7,6,3],[7,7,3],[7,8,3]],
+    rotators: [{pivot:[4,0,0], turn:0, color:"#ffd166"}],
+    start: [0,0,0], goal: [7,8,3] },
+  { name: "2. Two Keys",
+    tiles: [[0,0,0],[1,0,0],[6,5,2],[6,6,2],[11,11,4],[12,11,4]],
+    rotators: [{pivot:[4,0,0], turn:0, color:"#ffd166"},
+               {pivot:[6,9,2], turn:2, color:"#7bdff2"}],
+    start: [0,0,0], goal: [12,11,4] },
+  {"name": "3. Lantern Light", "best": 7, "tiles": [[3, 0, 0], [0, 3, 0], [4, 7, 1], [7, 4, 1], [0, -3, 0], [0, -4, 0], [-3, 0, 0], [-4, 0, 0], [11, 2, 2], [12, 2, 2]], "rotators": [{"pivot": [0, 0, 0], "turn": 3, "color": "#f4a6d7"}, {"pivot": [1, 7, 1], "turn": 0, "color": "#7bdff2"}, {"pivot": [7, 1, 1], "turn": 3, "color": "#ffd166"}, {"pivot": [8, 8, 2], "turn": 2, "color": "#7bdff2"}], "start": [0, -4, 0], "goal": [-4, 0, 0], "lanterns": [[12, 2, 2]]},
+  {"name": "4. Twin Turns", "best": 11, "tiles": [[3, 0, 0], [0, 3, 0], [4, 7, 1], [10, 1, 1], [7, 4, 1], [11, 8, 2], [14, 5, 2], [18, 3, 3], [19, 3, 3], [16, 13, 4], [16, 14, 4], [2, 11, 2], [2, 12, 2], [-2, 7, 1], [-3, 7, 1]], "rotators": [{"pivot": [0, 0, 0], "turn": 0, "color": "#f4a6d7"}, {"pivot": [1, 7, 1], "turn": 3, "color": "#7bdff2"}, {"pivot": [7, 1, 1], "turn": 3, "color": "#ffd166"}, {"pivot": [8, 8, 2], "turn": 0, "color": "#ffd166"}, {"pivot": [14, 2, 2], "turn": 0, "color": "#7bdff2"}, {"pivot": [15, 9, 3], "turn": 3, "color": "#f4a6d7"}], "start": [19, 3, 3], "goal": [16, 14, 4], "lanterns": [[2, 12, 2], [-3, 7, 1]]},
+  {"name": "5. The Great Clockwork", "best": 16, "tiles": [[3, 0, 0], [0, 3, 0], [4, 7, 1], [10, 1, 1], [7, 4, 1], [11, 8, 2], [14, 5, 2], [18, 3, 3], [19, 3, 3], [14, -1, 2], [14, -2, 2], [-3, 0, 0], [-4, 0, 0], [-2, 7, 1], [-3, 7, 1], [16, 13, 4], [16, 14, 4]], "rotators": [{"pivot": [0, 0, 0], "turn": 1, "color": "#f4a6d7"}, {"pivot": [1, 7, 1], "turn": 3, "color": "#7bdff2"}, {"pivot": [7, 1, 1], "turn": 2, "color": "#a8e6a1"}, {"pivot": [8, 8, 2], "turn": 1, "color": "#f4a6d7"}, {"pivot": [14, 2, 2], "turn": 3, "color": "#7bdff2"}, {"pivot": [15, 9, 3], "turn": 2, "color": "#ffd166"}], "start": [19, 3, 3], "goal": [14, -2, 2], "lanterns": [[-4, 0, 0], [-3, 7, 1], [16, 14, 4]]}
+];
+
+// ---------- RULES ----------
+const DIRS = [[1,0],[0,1],[-1,0],[0,-1]];
+function armTiles(r){
+  const [px,py,pz] = r.pivot, out = [[px,py,pz]];
+  for (const d of [DIRS[r.turn % 4], DIRS[(r.turn + 3) % 4]])
+    for (let i = 1; i <= 2; i++) out.push([px + d[0]*i, py + d[1]*i, pz]);
+  return out;
+}
+// THE TRICK: in isometric view, (x,y,z) and (x+1,y+1,z+1) look identical.
+// So we compare where tiles APPEAR, not where they really are.
+const look = t => [t[0] - t[2], t[1] - t[2]];
+const connected = (a,b) => {
+  const [au,av] = look(a), [bu,bv] = look(b);
+  return Math.abs(au-bu) + Math.abs(av-bv) === 1;
+};
+const same = (a,b) => a.every((v,i) => v === b[i]);
+const allTiles = lv => lv.tiles.concat(...lv.rotators.map(armTiles));
+function findPath(lv, from, to){
+  const tiles = allTiles(lv), queue = [[from]], seen = new Set([String(from)]);
+  while (queue.length){
+    const path = queue.shift(), last = path[path.length-1];
+    if (same(last,to)) return path;
+    for (const t of tiles)
+      if (!seen.has(String(t)) && connected(last,t)){ seen.add(String(t)); queue.push([...path,t]); }
+  }
+  return null;
+}
+
+
+// ---------- 3D SETUP ----------
+// game [x,y,z] (z = height)  ->  three.js (x, z, y)
+const V = ([x,y,z]) => new THREE.Vector3(x,z,y);
+const renderer = new THREE.WebGLRenderer({antialias:true, alpha:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.autoClear = false;
+document.body.appendChild(renderer.domElement);
+const canvas = renderer.domElement;
+const scene = new THREE.Scene(), actors = new THREE.Scene();
+// An orthographic camera looking along (1,1,1) is what makes the illusion work.
+const camera = new THREE.OrthographicCamera(-1,1,1,-1,0.1,500);
+for (const s of [scene, actors]){
+  s.add(new THREE.HemisphereLight("#dfe4ff", "#6b4a7e", 1.6));
+  const sun = new THREE.DirectionalLight("#fff0d8", 1.8);
+  sun.position.set(4,10,1.5); s.add(sun);
+}
+
+function stoneTexture(){
+  const c = document.createElement("canvas"); c.width = c.height = 128;
+  const g = c.getContext("2d");
+  g.fillStyle = "#fff"; g.fillRect(0,0,128,128);
+  for (let i = 0; i < 900; i++){
+    g.fillStyle = `rgba(90,60,90,${Math.random()*0.09})`;
+    g.fillRect(Math.random()*128, Math.random()*128, 1+Math.random()*4, 1+Math.random()*4);
+  }
+  g.strokeStyle = "rgba(90,60,90,.16)"; g.lineWidth = 3; g.strokeRect(9,9,110,110);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+const tex = stoneTexture();
+const mat = (color, extra={}) => new THREE.MeshStandardMaterial({color, roughness:0.85, ...extra});
+function mesh(geo, material, parent, x=0, y=0, z=0){
+  const m = new THREE.Mesh(geo, material); m.position.set(x,y,z); parent.add(m); return m;
+}
+const box = new THREE.BoxGeometry(1,1,1);
+const ball = new THREE.SphereGeometry(1,20,14);
+const cone = new THREE.ConeGeometry(1,1,20);
+
+// a block whose TOP face sits at the tile height
+function block(top, side, parent, pos){
+  const g = new THREE.Group(); g.position.copy(pos); parent.add(g);
+  mesh(box, mat(side), g, 0,-0.57,0).scale.set(1,0.86,1);
+  mesh(box, mat(top,{map:tex}), g, 0,-0.07,0).scale.set(1,0.14,1);
+  return g;
+}
+
+// ---------- CHARACTERS (original: Mira and her fox Pip) ----------
+function ellipsoid(parent, color, pos, size, extra){
+  const m = mesh(ball, mat(color,extra), parent, ...pos); m.scale.set(...size); return m;
+}
+function spike(parent, color, pos, r, h){
+  const m = mesh(cone, mat(color), parent, ...pos); m.scale.set(r,h,r); return m;
+}
+const mira = new THREE.Group(), pip = new THREE.Group();
+actors.add(mira, pip);
+const feet = [-0.09,0.09].map(x => ellipsoid(mira,"#2f2a44",[x,0.05,0.03],[0.07,0.05,0.1]));
+spike(mira,"#2a9d8f",[0,0.33,0],0.24,0.55);
+ellipsoid(mira,"#b5764c",[0,0.66,0],[0.17,0.17,0.17]);
+for (const x of [-0.065,0.065]) ellipsoid(mira,"#1c1c28",[x,0.67,0.157],[0.023,0.032,0.02]);
+ellipsoid(mira,"#6a3d9a",[0,0.79,0],[0.27,0.035,0.27]);
+spike(mira,"#6a3d9a",[0,0.96,0],0.15,0.34);
+ellipsoid(mira,"#ffe066",[-0.27,0.32,0.1],[0.06,0.08,0.06],{emissive:"#ffc43d",emissiveIntensity:1.2});
+const glow = new THREE.PointLight("#ffc966", 1.5, 3); glow.position.set(-0.3,0.45,0.2); mira.add(glow);
+
+const fur = "#e76f2e", cream = "#fff3e0";
+ellipsoid(pip,fur,[0,0.15,-0.03],[0.13,0.13,0.19]);
+ellipsoid(pip,fur,[0,0.32,0.12],[0.13,0.12,0.12]);
+ellipsoid(pip,cream,[0,0.28,0.22],[0.07,0.05,0.08]);
+ellipsoid(pip,"#1c1c28",[0,0.3,0.3],[0.025,0.022,0.02]);
+for (const x of [-0.055,0.055]) ellipsoid(pip,"#1c1c28",[x,0.35,0.225],[0.018,0.024,0.015]);
+for (const x of [-0.08,0.08]) spike(pip,fur,[x,0.46,0.11],0.055,0.15);
+const tail = new THREE.Group(); tail.position.set(0,0.15,-0.18); pip.add(tail);
+ellipsoid(tail,fur,[0,0.09,-0.1],[0.08,0.08,0.17]).rotation.x = 0.7;
+ellipsoid(tail,cream,[0,0.19,-0.21],[0.055,0.055,0.07]);
+mira.scale.setScalar(1.1);
+
+// floating sparks in the air
+const sparkGeo = new THREE.BufferGeometry();
+sparkGeo.setAttribute("position", new THREE.Float32BufferAttribute(
+  Array.from({length:450}, () => (Math.random()-0.5)*40), 3));
+const sparks = new THREE.Points(sparkGeo, new THREE.PointsMaterial(
+  {color:"#ffe9b0", size:2.5, sizeAttenuation:false, transparent:true, opacity:0.65}));
+scene.add(sparks);
+
+// ---------- GAME STATE ----------
+let index = 0, level, hero, path = [], step = 0, spin = null, won = false;
+let world, bridges = [], facing = 0.7;
+let lamps = [], moves = 0;
+function status(){
+  const left = lamps.filter(l => l.visible).length;
+  msg.textContent = (level.hint || "Click a coloured bridge to turn it.") +
+    ` · Turns: ${moves}` + (level.best ? ` (best ${level.best})` : "") + (lamps.length ? ` · Lanterns left: ${left}` : "");
+}
+const center = new THREE.Vector3();
+
+let nextTimer;
+function load(i){
+  clearTimeout(nextTimer);
+  index = i; level = structuredClone(LEVELS[i]);
+  hero = level.start; path = []; spin = null; won = false; step = 0;
+  title.textContent = level.name;
+  document.querySelectorAll(".lv").forEach((b,n) => b.classList.toggle("on", n === i));
+  moves = 0;
+  if (level.best) level.hint = "Light every lantern, then reach the red tile. Same colours turn together.";
+  if (world) scene.remove(world);
+  world = new THREE.Group(); scene.add(world);
+  level.tiles.forEach(t => {
+    const goal = same(t,level.goal);
+    block(goal ? "#ff6b6b" : "#f7ede2", goal ? "#9a5580" : "#b488a8", world, V(t)).userData.tile = t;
+    if (goal) mesh(new THREE.TorusGeometry(0.3,0.035,8,40), mat("#fff",{emissive:"#ffd0d0"}), world, t[0], t[2]+0.03, t[1]).rotation.x = Math.PI/2;
+  });
+  bridges = level.rotators.map((r,n) => {
+    const g = new THREE.Group(); g.position.copy(V(r.pivot)); world.add(g);
+    g.userData.bridge = n;
+    armTiles(r).forEach(a => block(r.color, "#a87886", g, V(a).sub(V(r.pivot))));
+    // a knob shows where it turns
+    mesh(new THREE.CylinderGeometry(0.22,0.26,0.1,24), mat("#fff8e0",{metalness:0.4,roughness:0.3}), g, 0,0.05,0);
+    return g;
+  });
+  lamps = (level.lanterns || []).map(t => {
+    const g = new THREE.Group(); g.position.copy(V(t)); g.userData.at = t; world.add(g);
+    mesh(new THREE.CylinderGeometry(0.03,0.05,0.4,8), mat("#4a3b5c"), g, 0,0.2,0);
+    mesh(ball, mat("#ffe066",{emissive:"#ffb020",emissiveIntensity:1.3}), g, 0,0.48,0).scale.setScalar(0.13);
+    g.traverse(o => o.raycast = () => {});   // clicks pass through to the tile
+    return g;
+  });
+  status(); resize(); report();
+}
+function rebuildBridge(n){
+  const r = level.rotators[n], g = bridges[n];
+  g.rotation.y = 0;
+  armTiles(r).forEach((a,i) => g.children[i].position.copy(V(a).sub(V(r.pivot))));
+}
+function rotate(n){
+  if (spin || path.length || won) return;
+  const group = level.rotators.map((r,i) => i).filter(i => level.rotators[i].color === level.rotators[n].color);
+  spin = {group, start: performance.now()};
+  moves++; status();
+}
+function resize(){
+  renderer.setSize(innerWidth, innerHeight);
+  // fit every possible position of the level on screen
+  const pts = [...level.tiles];
+  level.rotators.forEach(r => [0,1,2,3].forEach(turn => pts.push(...armTiles({...r,turn}))));
+  const u = pts.map(([x,y]) => (x-y)*0.707), v = pts.map(([x,y,z]) => z*0.816 - (x+y)*0.408);
+  const mid = a => (Math.max(...a)+Math.min(...a))/2, span = a => Math.max(...a)-Math.min(...a);
+  const top = hud.offsetHeight + 16, bottom = 70, small = Math.min(innerWidth, innerHeight) < 600;
+  const unit = Math.min(innerWidth/(span(u) + (small ? 1.8 : 3)), (innerHeight-top-bottom)/(span(v) + (small ? 1.8 : 3)), 75);
+  const right = new THREE.Vector3(1,0,-1).normalize(), up = new THREE.Vector3(-1,2,-1).normalize();
+  center.set(0,0,0).addScaledVector(right, mid(u)).addScaledVector(up, mid(v) + (top-bottom)/2/unit);
+  camera.left = -innerWidth/unit/2; camera.right = innerWidth/unit/2;
+  camera.top = innerHeight/unit/2; camera.bottom = -innerHeight/unit/2;
+  camera.position.copy(center).add(new THREE.Vector3(100,100,100));
+  camera.lookAt(center);
+  camera.updateProjectionMatrix();
+  sparks.position.copy(center);
+}
+
+function frame(now){
+  let k = 0;
+  if (spin){
+    k = Math.min((now - spin.start)/450, 1);
+    spin.group.forEach(n => bridges[n].rotation.y = -k*k*(3-2*k)*Math.PI/2);
+  }
+  const at = V(hero);
+  if (path.length){
+    step += 0.08;
+    const a = path[0], b = path[1] || path[0];
+    at.copy(V(a)).lerp(V(b), Math.min(step,1));
+    // face the way we appear to be walking
+    const du = look(b)[0]-look(a)[0], dv = look(b)[1]-look(a)[1];
+    if (du || dv) facing = Math.atan2(du,dv);
+    if (step >= 1){
+      path.shift(); step = 0; hero = path[0];
+      lamps.forEach(l => { if (l.visible && same(l.userData.at, hero)){ l.visible = false; status(); } });
+      if (path.length === 1){ path = []; facing = 0.7; checkWin(); }
+    }
+  }
+  const walking = path.length > 0;
+  mira.position.copy(at).add(new THREE.Vector3(-0.1, walking ? Math.abs(Math.sin(now/110))*0.06 : 0, 0.1));
+  pip.scale.setScalar(1.15);
+  pip.position.copy(at).add(new THREE.Vector3(0.25, walking ? Math.abs(Math.sin(now/90))*0.1 : 0, -0.25));
+  mira.rotation.y = facing; pip.rotation.y = facing - 1.1;   // fox stands side-on
+  feet.forEach((f,i) => f.position.z = 0.03 + (walking ? Math.sin(now/110 + i*Math.PI)*0.08 : 0));
+  tail.rotation.y = Math.sin(now/260)*0.5;
+  sparks.rotation.y = now/40000;
+
+  renderer.clear(); renderer.render(scene, camera);
+  renderer.clearDepth(); renderer.render(actors, camera);   // characters always on top
+
+  if (spin && k === 1){
+    spin.group.forEach(n => { level.rotators[n].turn = (level.rotators[n].turn + 1) % 4; rebuildBridge(n); });
+    spin = null;
+  }
+  requestAnimationFrame(frame);
+}
+function checkWin(){
+  if (!same(hero,level.goal)) return;
+  if (lamps.some(l => l.visible)){ msg.textContent = "Light all the lanterns first!"; return; }
+  won = true;
+  report(moves);
+  if (index < LEVELS.length-1){ msg.textContent = "Level complete!"; nextTimer = setTimeout(() => load(index+1), 1400); }
+  else msg.textContent = "You finished Skyfold! 🎉";
+}
+
+// ---------- ONLINE RACE (only when served by server.js) ----------
+let socket, myId;
+function report(turns){
+  if (socket?.readyState === 1) socket.send(JSON.stringify({level: index+1, turns}));
+}
+function joinRace(){
+  if (!location.protocol.startsWith("http")) return;
+  const url = new URL(location.href);
+  if (!url.searchParams.get("room")){
+    url.searchParams.set("room", Math.random().toString(36).slice(2,7));
+    history.replaceState(null, "", url);
+  }
+  const name = (prompt("Your name for the race?") || "Player").slice(0,14);
+  const q = new URLSearchParams({room: url.searchParams.get("room"), name});
+  socket = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/?${q}`);
+  socket.onopen = () => { race.style.display = "block"; report(); };
+  socket.onclose = () => { list.textContent = "Disconnected. Refresh to rejoin."; };
+  socket.onmessage = e => {
+    const data = JSON.parse(e.data);
+    if (data.you){ myId = data.you; return; }
+    data.sort((a,b) => b.solved - a.solved || a.turns - b.turns);
+    list.replaceChildren(...data.map((p,i) => {
+      const row = document.createElement("div");
+      row.textContent = `${i+1}. ${p.name} · ${p.solved}/${LEVELS.length} solved · on L${p.level}`;
+      if (p.id === myId) row.className = "me";
+      return row;
+    }));
+  };
+  invite.onclick = async () => {
+    try { await navigator.clipboard.writeText(url.href); invite.textContent = "Copied!"; }
+    catch { prompt("Copy this link:", url.href); }
+  };
+}
+
+// ---------- INPUT ----------
+const ray = new THREE.Raycaster();
+function pick(e){
+  ray.setFromCamera({x: e.clientX/innerWidth*2-1, y: 1-e.clientY/innerHeight*2}, camera);
+  let o = ray.intersectObjects(world.children, true)[0]?.object;
+  while (o && o !== world){
+    if (o.userData.bridge !== undefined || o.userData.tile) return o.userData;
+    o = o.parent;
+  }
+  return null;
+}
+canvas.addEventListener("click", e => {
+  if (spin || path.length || won) return;
+  const hit = pick(e);
+  if (!hit) return;
+  if (hit.bridge !== undefined){ rotate(hit.bridge); return; }
+  const route = findPath(level, hero, hit.tile);
+  if (route && route.length > 1){ path = route; step = 0; }
+});
+canvas.addEventListener("mousemove", e => canvas.style.cursor = pick(e) ? "pointer" : "default");
+restart.onclick = () => { restart.blur(); load(index); };
+addEventListener("keydown", e => { if (LEVELS[+e.key - 1]) load(+e.key - 1); });
+addEventListener("resize", resize);
+LEVELS.forEach((l,i) => {
+  const b = document.createElement("button");
+  b.textContent = i+1; b.className = "lv"; b.onclick = () => load(i);
+  bar.appendChild(b);
+});
+load(0);
+joinRace();
+requestAnimationFrame(frame);
+window.game = { LEVELS, load, camera, V, busy: () => !!spin || path.length > 0, lit: () => lamps.filter(l => l.visible && findPath(level, hero, l.userData.at)).map(l => l.userData.at), state: () => ({index, won, level}) };
+</script>
+</body>
+</html>

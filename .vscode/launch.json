@@ -1,0 +1,13 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Play Skyfold",
+      "type": "node",
+      "request": "launch",
+      "program": "${workspaceFolder}/server.js",
+      "console": "integratedTerminal",
+      "serverReadyAction": { "pattern": "running at (http://localhost:[0-9]+)", "uriFormat": "%s", "action": "openExternally" }
+    }
+  ]
+}
